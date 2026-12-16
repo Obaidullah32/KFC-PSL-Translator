@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KFC PSL Sign-to-Text Translator</title>
+  <style>
+    :root {
+      --kfc-red: #e4002b;
+      --kfc-dark: #141417;
+      --card-bg: #202026;
+      --panel-bg: #18181d;
+      --text-main: #f4f4f5;
+      --text-muted: #a1a1aa;
+      --accent-green: #22c55e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { background: var(--kfc-dark); color: var(--text-main); min-height: 100vh; padding: 20px 24px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 2px solid var(--kfc-red); padding-bottom: 14px; margin-bottom: 22px;
+      max-width: 1320px; margin-left: auto; margin-right: auto;
+    }
+    header h1 { font-size: 1.45rem; letter-spacing: 0.4px; }
+    header span.badge {
+      background: var(--kfc-red); color: #fff; padding: 5px 14px;
+      border-radius: 999px; font-size: 0.82rem; font-weight: 600;
+    }
+    .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 22px; max-width: 1320px; margin: 0 auto; }
+    .card { background: var(--card-bg); border-radius: 14px; padding: 20px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
+    .video-wrap { position: relative; border-radius: 10px; overflow: hidden; background: #000; aspect-ratio: 4/3; }
+    video, #overlayCanvas {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      object-fit: cover; transform: scaleX(-1);
+    }
+    video.unflipped, #overlayCanvas.unflipped { transform: none; }
+    #overlayCanvas { pointer-events: none; z-index: 2; }
+    .overlay-pill {
+      position: absolute; top: 12px; left: 12px; z-index: 3; background: rgba(0,0,0,0.78);
+      padding: 6px 12px; border-radius: 8px; font-size: 0.84rem; border: 1px solid rgba(255,255,255,0.14);
+    }
+    .track-pill {
+      position: absolute; top: 12px; right: 12px; z-index: 3; background: rgba(0,0,0,0.78);
+      padding: 6px 12px; border-radius: 8px; font-size: 0.84rem; border: 1px solid rgba(255,255,255,0.14);
+    }
+    .controls { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; align-items: center; }
+    button {
+      border: none; border-radius: 8px; padding: 10px 16px; font-weight: 600;
+      cursor: pointer; transition: transform 0.1s, opacity 0.15s; font-size: 0.9rem;
+    }
+    button:hover { opacity: 0.92; }
+    button:active { transform: scale(0.98); }
+    .btn-primary { background: var(--kfc-red); color: #fff; }
+    .btn-secondary { background: #3f3f46; color: #fff; }
+    .btn-clear { background: #52525b; color: #fff; }
+
+    .live-box {
+      margin-top: 16px; padding: 16px; background: var(--panel-bg);
+      border-radius: 10px; border-left: 4px solid var(--kfc-red);
+    }
+    .live-sign { font-size: 1.7rem; font-weight: 700; color: #fff; margin: 4px 0 10px; }
+    .bar-bg { width: 100%; height: 10px; background: #3f3f46; border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; width: 0%; background: var(--accent-green); transition: width 0.12s; }
+
+    .top3-list { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; font-size: 0.84rem; }
+    .top3-row { display: flex; justify-content: space-between; color: var(--text-muted); }
+
+    .sentence-box {
+      min-height: 115px; background: var(--panel-bg); border-radius: 10px; padding: 16px;
+      font-size: 1.25rem; line-height: 1.65; margin: 12px 0 16px; border: 1px solid #3f3f46;
+    }
+    .chip-list { display: flex; flex-wrap: wrap; gap: 8px; max-height: 310px; overflow-y: auto; margin-top: 12px; }
+    .chip {
+      background: #2e2e36; color: var(--text-muted); padding: 6px 11px;
+      border-radius: 6px; font-size: 0.82rem; cursor: pointer; user-select: none;
+    }
+    .chip:hover { background: #3f3f46; color: #fff; }
+    .chip.active { background: var(--kfc-red); color: #fff; font-weight: 600; }
+    .slider-row { display: flex; align-items: center; gap: 12px; margin-top: 14px; font-size: 0.88rem; color: var(--text-muted); flex-wrap: wrap; }
+    @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>KFC Pakistan Sign Language (PSL) Translator</h1>
+    <span class="badge">25 Signs • 3-Seed SWA Ensemble (92% Unseen-Signer)</span>
+  </header>
+
+  <div class="grid">
+    <!-- Left: Live Webcam & Skeleton Overlay -->
+    <div class="card">
+      <div class="video-wrap">
+        <video id="webcam" autoplay playsinline muted></video>
+        <canvas id="overlayCanvas" width="640" height="480"></canvas>
+        <div class="overlay-pill" id="bufferStatus">Window: 0 / 22 frames</div>
+        <div class="track-pill" id="trackStatus">Tracking: Off</div>
+      </div>
+
+      <div class="controls">
+        <button class="btn-primary" id="toggleBtn" onclick="toggleCamera()">Start Camera</button>
+        <button class="btn-secondary" onclick="resetBuffer()">Reset Window (Space)</button>
+        <button class="btn-secondary" onclick="forceAddCurrent()">+ Add Current Sign</button>
+      </div>
+
+      <div class="slider-row">
+        <label for="threshSlider">Auto-Add Threshold:</label>
+        <input type="range" id="threshSlider" min="45" max="95" value="75" oninput="threshVal.textContent = this.value + '%'" />
+        <strong id="threshVal">75%</strong>
+        <label style="margin-left:auto; display:flex; align-items:center; gap:6px; cursor:pointer;">
+          <input type="checkbox" id="flipCamChk" onchange="toggleFlipVisual()" />
+          Flip Handedness
+        </label>
+      </div>
+
+      <div class="live-box">
+        <div style="font-size: 0.8rem; color: var(--text-muted); letter-spacing: 0.5px;">LIVE DETECTED SIGN</div>
+        <div class="live-sign" id="liveSign">Waiting for camera...</div>
+        <div class="bar-bg"><div class="bar-fill" id="confBar"></div></div>
+        <div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 6px;" id="confText">Confidence: 0%</div>
+        <div class="top3-list" id="top3List"></div>
+      </div>
+    </div>
+
+    <!-- Right: Translated Order Sentence & 25-Class Vocabulary -->
+    <div class="card">
+      <h2 style="font-size: 1.15rem;">Translated Customer Order / Sentence</h2>
+      <div class="sentence-box" id="sentenceBox">Perform a sign to start building your KFC order...</div>
+
+      <div class="controls">
+        <button class="btn-primary" onclick="speakOrder()">🔊 Speak Order</button>
+        <button class="btn-secondary" onclick="backspaceWord()">⌫ Undo Last Word</button>
+        <button class="btn-clear" onclick="clearSentence()">Clear Order</button>
+      </div>
+
+      <h3 style="font-size: 0.95rem; margin-top: 22px; color: var(--text-muted);">
+        Supported 25 KFC PSL Signs <span style="font-weight:400;">(click any chip to append manually)</span>
+      </h3>
+      <div class="chip-list" id="vocabList">
+        {% for cls in classes %}
+          <span class="chip" id="chip-{{ cls.replace('_', ' ') }}" onclick="manualAdd('{{ cls.replace('_', ' ') }}')">
+            {{ cls.replace('_', ' ') }}
+          </span>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <canvas id="captureCanvas" width="320" height="240" style="display:none;"></canvas>
+
+  <script>
+    const video = document.getElementById("webcam");
+    const canvas = document.getElementById("captureCanvas");
+    const ctx = canvas.getContext("2d");
+    const overlay = document.getElementById("overlayCanvas");
+    const octx = overlay.getContext("2d");
+
+    const HAND_CONNECTIONS = [
+      [0,1],[1,2],[2,3],[3,4],
+      [0,5],[5,6],[6,7],[7,8],
+      [0,9],[9,10],[10,11],[11,12],
+      [0,13],[13,14],[14,15],[15,16],
+      [0,17],[17,18],[18,19],[19,20],
+      [5,9],[9,13],[13,17]
+    ];
+    const ARM_CONNECTIONS = [[0,1], [0,2], [2,4], [1,3], [3,5]];
+
+    let stream = null;
+    let loopTimer = null;
+    let isSending = false;
+    let words = [];
+    let currentDetected = null;
+    let lastAddedWord = "";
+    let lastAddedTime = 0;
+
+    function toggleFlipVisual() {
+      const flipped = document.getElementById("flipCamChk").checked;
+      video.classList.toggle("unflipped", flipped);
+      overlay.classList.toggle("unflipped", flipped);
+      resetBuffer();
+    }
+
+    function drawLandmarks(lm) {
+      octx.clearRect(0, 0, overlay.width, overlay.height);
+      if (!lm) return;
+      const W = overlay.width;
+      const H = overlay.height;
+
+      if (lm.arms && lm.arms.length === 6) {
+        octx.strokeStyle = "#22c55e";
+        octx.lineWidth = 3.5;
+        for (const [a, b] of ARM_CONNECTIONS) {
+          octx.beginPath();
+          octx.moveTo(lm.arms[a][0] * W, lm.arms[a][1] * H);
+          octx.lineTo(lm.arms[b][0] * W, lm.arms[b][1] * H);
+          octx.stroke();
+        }
+        octx.fillStyle = "#fde047";
+        for (const [x, y] of lm.arms) {
+          octx.beginPath();
+          octx.arc(x * W, y * H, 5, 0, Math.PI * 2);
+          octx.fill();
+        }
+      }
+
+      if (lm.hands && lm.hands.length) {
+        for (const hand of lm.hands) {
+          const pts = hand.pts;
+          octx.strokeStyle = hand.label === "Left" ? "#38bdf8" : "#fb923c";
+          octx.lineWidth = 2.5;
+          for (const [a, b] of HAND_CONNECTIONS) {
+            octx.beginPath();
+            octx.moveTo(pts[a][0] * W, pts[a][1] * H);
+            octx.lineTo(pts[b][0] * W, pts[b][1] * H);
+            octx.stroke();
+          }
+          octx.fillStyle = "#ef4444";
+          for (const [x, y] of pts) {
+            octx.beginPath();
+            octx.arc(x * W, y * H, 3.5, 0, Math.PI * 2);
+            octx.fill();
+          }
+        }
+      }
+
+      if (lm.lips && lm.lips.length) {
+        octx.fillStyle = "#f472b6";
+        for (const [x, y] of lm.lips) {
+          octx.beginPath();
+          octx.arc(x * W, y * H, 2.2, 0, Math.PI * 2);
+          octx.fill();
+        }
+      }
+    }
+
+    async function toggleCamera() {
+      const btn = document.getElementById("toggleBtn");
+      if (stream) {
+        clearInterval(loopTimer);
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+        octx.clearRect(0, 0, overlay.width, overlay.height);
+        btn.textContent = "Start Camera";
+        document.getElementById("liveSign").textContent = "Camera paused";
+        document.getElementById("trackStatus").textContent = "Tracking: Off";
+        return;
+      }
+      stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+      video.srcObject = stream;
+      btn.textContent = "Stop Camera";
+      document.getElementById("liveSign").textContent = "Raise hand to sign...";
+      loopTimer = setInterval(sendFrame, 130);
+    }
+
+    async function sendFrame() {
+      if (!stream || isSending || video.readyState < 2) return;
+      isSending = true;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.65);
+      const flipCam = document.getElementById("flipCamChk").checked;
+
+      try {
+        const res = await fetch("/predict_frame", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ image: dataUrl, flip_cam: flipCam })
+        });
+        const data = await res.json();
+        const target = data.target || 22;
+        document.getElementById("bufferStatus").textContent = `Window: ${data.buffer} / ${target} frames`;
+        document.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+
+        if (data.landmarks) {
+          drawLandmarks(data.landmarks);
+          const pTxt = data.landmarks.pose_ok ? "Pose ✓" : "Pose ✗";
+          const hLabels = data.landmarks.hands.map(h => h.label).join("+");
+          const hTxt = data.landmarks.hands_ok ? `Hands: ${hLabels} ✓` : "Hands ✗";
+          document.getElementById("trackStatus").textContent = `${pTxt} | ${hTxt}`;
+        }
+
+        if (data.sign) {
+          currentDetected = data.sign;
+          const pct = Math.round(data.confidence * 100);
+          document.getElementById("liveSign").textContent = data.sign;
+          document.getElementById("confBar").style.width = pct + "%";
+          document.getElementById("confText").textContent = `Confidence: ${pct}%`;
+
+          if (data.top3 && data.top3.length) {
+            document.getElementById("top3List").innerHTML = data.top3
+              .map((item, idx) => `<div class="top3-row"><span>#${idx + 1} ${item.sign}</span><span>${Math.round(item.conf * 100)}%</span></div>`)
+              .join("");
+          }
+
+          const activeChip = document.getElementById("chip-" + data.sign);
+          if (activeChip) activeChip.classList.add("active");
+
+          const threshold = parseInt(document.getElementById("threshSlider").value, 10) / 100;
+          const now = Date.now();
+          if (data.confidence >= threshold && (data.sign !== lastAddedWord || now - lastAddedTime > 2400)) {
+            words.push(data.sign);
+            lastAddedWord = data.sign;
+            lastAddedTime = now;
+            renderSentence();
+          }
+        } else {
+          currentDetected = null;
+          document.getElementById("liveSign").textContent = data.buffer > 0 ? `Capturing sign (${data.buffer}/${target})...` : "Raise hand to sign...";
+          document.getElementById("confBar").style.width = "0%";
+          document.getElementById("confText").textContent = "Confidence: 0%";
+          document.getElementById("top3List").innerHTML = "";
+        }
+      } catch (e) {
+        console.error(e);
+      } finally {
+        isSending = false;
+      }
+    }
+
+    function forceAddCurrent() {
+      if (!currentDetected) return;
+      words.push(currentDetected);
+      lastAddedWord = currentDetected;
+      lastAddedTime = Date.now();
+      renderSentence();
+    }
+
+    function manualAdd(signText) {
+      words.push(signText);
+      renderSentence();
+    }
+
+    function renderSentence() {
+      const box = document.getElementById("sentenceBox");
+      box.textContent = words.length ? words.join("  •  ") : "Perform a sign to start building your KFC order...";
+    }
+
+    function backspaceWord() {
+      words.pop();
+      lastAddedWord = "";
+      renderSentence();
+    }
+
+    function clearSentence() {
+      words = [];
+      lastAddedWord = "";
+      renderSentence();
+    }
+
+    async function resetBuffer() {
+      await fetch("/reset_buffer", { method: "POST" });
+      document.getElementById("bufferStatus").textContent = "Window: 0 / 22 frames";
+    }
+
+    function speakOrder() {
+      if (!words.length) return;
+      const utter = new SpeechSynthesisUtterance(words.join(", "));
+      speechSynthesis.speak(utter);
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.code === "Space") {
+        e.preventDefault();
+        resetBuffer();
+      }
+    });
+
+    window.addEventListener("beforeunload", () => {
+      if (loopTimer) clearInterval(loopTimer);
+      if (stream) stream.getTracks().forEach(t => t.stop());
+    });
+  </script>
+</body>
+</html>
